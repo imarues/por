@@ -1,0 +1,45 @@
+name: Private archive credential readiness (no customer data)
+on:
+  push:
+    branches: [diagnostics/private-archive-access-20261202]
+    paths: ['.github/workflows/private-archive-readiness.yml']
+permissions: {}
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify private archive token
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.POR_ARCHIVE_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$GH_TOKEN" || { echo '::error::POR_ARCHIVE_TOKEN missing'; exit 1; }
+          if ! gh api repos/ikira18/apptest --jq '.private == true and .visibility == "private" and (.permissions.push // false)' | grep -qx true; then
+            echo '::error::Private apptest access or write permission unavailable'; exit 1
+          fi
+          gh api 'repos/ikira18/apptest/releases?per_page=1' --silent
+          echo 'Private apptest metadata access and repository write role verified.'
+      - name: Verify private signer source access
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.CERT_READ_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$GH_TOKEN" || { echo '::error::CERT_READ_TOKEN missing'; exit 1; }
+          gh api 'repos/imarues/cert/contents/signer/archive-release.sh' --silent
+          echo 'Private signer source access verified.'
+      - name: Verify separate archive and signing secrets
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.POR_SIGNING_KEY }}
+          ARCHIVE_KEY: ${{ secrets.POR_ARCHIVE_KEY }}
+        run: |
+          node <<'NODE'
+          const a=process.env.ARCHIVE_KEY || '', s=process.env.SIGNING_KEY || '';
+          if (!/^[a-f0-9]{64}$/i.test(s) || !/^[a-f0-9]{64}$/i.test(a) ||
+              s.toLowerCase()===a.toLowerCase() || new Set(a.toLowerCase()).size<10) {
+            console.error('::error::Signing or archive secret is missing or invalid'); process.exitCode=1;
+          } else { console.log('Separate signing and archive secrets verified (no values printed).'); }
+          NODE
