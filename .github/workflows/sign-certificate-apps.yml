@@ -65,11 +65,17 @@ jobs:
           const fs = require('node:fs');
           const crypto = require('node:crypto');
           const cp = require('node:child_process');
+          let phase = 'configuration';
           async function main() {
-            const deadline = Date.parse(process.env.POR_SIGNING_UNTIL || '');
-            if (!Number.isFinite(deadline)) throw Error('Temporary signing window is not configured');
+            // The Worker is the authoritative temporary routing deadline. It only
+            // issues encrypted dispatches during that window. An optional local
+            // deadline may further restrict acceptance, but is not required.
+            const localWindow = (process.env.POR_SIGNING_UNTIL || '').trim();
+            const deadline = localWindow ? Date.parse(localWindow) : Infinity;
+            if (localWindow && !Number.isFinite(deadline)) throw Error('Invalid local signing deadline');
             const key = process.env.POR_SIGNING_KEY || '';
             if (!/^[a-fA-F0-9]{64}$/.test(key) || key.toLowerCase() === 'a7f3c9e2b814d065e92f7a3c6d108b54f9e2c7a16b835d04e6f19c2a78d5b301') throw Error('Invalid signing key configuration');
+            phase = 'encrypted dispatch authentication';
             const p = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).client_payload;
             const iv = Buffer.from(p.iv || '', 'base64');
             const encrypted = Buffer.from(p.ciphertext || '', 'base64');
@@ -78,6 +84,7 @@ jobs:
             d.setAAD(Buffer.from('imarues/por:v1'));
             d.setAuthTag(encrypted.subarray(-16));
             const v = JSON.parse(Buffer.concat([d.update(encrypted.subarray(0,-16)),d.final()]));
+            phase = 'job validation';
             // The authenticated Worker selects the app profile, including partial recovery.
             const profile = v.signing_profile || 'default';
             if (profile !== 'default' && profile !== 'strongstore') throw Error('Invalid signing profile');
@@ -89,6 +96,7 @@ jobs:
             delete env.POR_SIGNING_KEY;
             delete env.RELEASE_STORAGE_TOKEN;
             // Never print subprocess output in a public Actions log.
+            phase = 'signing subprocess';
             const run = cp.spawnSync('timeout',['--signal=TERM','--kill-after=3s','80s','bash','signer/prepare-and-sign-budget.sh'],{env,stdio:'ignore',timeout:87000});
             if (run.status !== 0) {
               await fetch(base+'/internal/signing/jobs/'+v.job_id+'/fail',{method:'POST',headers:{Authorization:'Bearer '+v.job_token,'Content-Type':'application/json'},body:JSON.stringify({error:'Temporary signer failed'}),signal:AbortSignal.timeout(8000)}).catch(()=>{});
@@ -97,7 +105,7 @@ jobs:
             console.log('Signing job finished; result delivered through authenticated callback.');
             console.log('Private archive handoff requested through Worker.');
           }
-          main().catch(()=>{console.error('Temporary signer failed validation or execution.');process.exitCode=1;});
+          main().catch(()=>{console.error('Temporary signer failed during '+phase+'.');process.exitCode=1;});
           NODE
       - name: Remove temporary files
         if: always()
