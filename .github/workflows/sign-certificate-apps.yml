@@ -21,8 +21,8 @@ jobs:
           test -n "$GH_TOKEN"
           mkdir -p "$RUNNER_TEMP/por-private/signer"
           cd "$RUNNER_TEMP/por-private"
-          for f in prepare-and-sign-budget.sh sign.sh normalize-external-p12.sh fetch-zsign.sh archive-release.sh; do
-            gh api "repos/imarues/cert/contents/signer/$f?ref=bc7c2d111defcb43d1c91cae644bb8939c5f3aee" --jq .content | base64 -d > "signer/$f"
+          for f in app-profile.sh prepare-and-sign-budget.sh sign.sh normalize-external-p12.sh fetch-zsign.sh archive-release.sh; do
+            gh api "repos/imarues/cert/contents/signer/$f?ref=f59f8d9af7195035ee129eae74c04a8307dbd6b1" --jq .content | base64 -d > "signer/$f"
             bash -n "signer/$f"
           done
           gh release view app --repo imarues/cert --json assets --jq '.assets | length >= 6' | grep -qx true
@@ -57,6 +57,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CERT_READ_TOKEN }}
           POR_SIGNING_KEY: ${{ secrets.POR_SIGNING_KEY }}
+          POR_SIGNING_UNTIL: ${{ vars.POR_SIGNING_UNTIL }}
           POR_ARCHIVE_ENABLED: ${{ vars.POR_ARCHIVE_ENABLED }}
           POR_ARCHIVE_KEY: ${{ secrets.POR_ARCHIVE_KEY }}
         run: |
@@ -67,7 +68,8 @@ jobs:
           const crypto = require('node:crypto');
           const cp = require('node:child_process');
           async function main() {
-            if (Date.now() >= Date.parse('2026-12-01T00:00:00Z')) throw Error('Temporary signing period ended');
+            const deadline = Date.parse(process.env.POR_SIGNING_UNTIL || '');
+            if (!Number.isFinite(deadline)) throw Error('Temporary signing window is not configured');
             const key = process.env.POR_SIGNING_KEY || '';
             if (!/^[a-fA-F0-9]{64}$/.test(key) || key.toLowerCase() === 'a7f3c9e2b814d065e92f7a3c6d108b54f9e2c7a16b835d04e6f19c2a78d5b301') throw Error('Invalid signing key configuration');
             const p = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).client_payload;
@@ -78,11 +80,14 @@ jobs:
             d.setAAD(Buffer.from('imarues/por:v1'));
             d.setAuthTag(encrypted.subarray(-16));
             const v = JSON.parse(Buffer.concat([d.update(encrypted.subarray(0,-16)),d.final()]));
-            const allowed = ['KSign','ESign','BatSign','NeoSign','GBox','LCSign'];
-            if (!Number.isFinite(v.issued_at) || Math.abs(Date.now()-v.issued_at)>30*60*1000 || !/^[A-Za-z0-9-]{1,128}$/.test(v.job_id) || !/^[a-f0-9]{64}$/.test(v.job_token) || !/^[A-Za-z0-9-]{16,64}$/.test(v.udid) || !/^\d+$/.test(v.redemption_id) || !Array.isArray(v.apps) || !v.apps.length || !v.apps.every(x=>allowed.includes(x))) throw Error('Invalid job');
+            // The authenticated Worker selects the app profile, including partial recovery.
+            const profile = v.signing_profile || 'default';
+            if (profile !== 'default' && profile !== 'strongstore') throw Error('Invalid signing profile');
+            const allowed = ['KSign','ESign','BatSign','NeoSign',profile === 'strongstore' ? 'StrongStore' : 'GBox','LCSign'];
+            if (!Number.isFinite(v.issued_at) || v.issued_at >= deadline || Math.abs(Date.now()-v.issued_at)>30*60*1000 || !/^[A-Za-z0-9-]{1,128}$/.test(v.job_id) || !/^[a-f0-9]{64}$/.test(v.job_token) || !/^[A-Za-z0-9-]{16,64}$/.test(v.udid) || !/^\d+$/.test(v.redemption_id) || !Array.isArray(v.apps) || !v.apps.length || !v.apps.every(x=>allowed.includes(x)) || new Set(v.apps).size !== v.apps.length) throw Error('Invalid job');
             const base = 'https://ikira-flare-bot.kiraplus.workers.dev';
             if (v.worker_base !== base) throw Error('Invalid callback origin');
-            const env = {...process.env, GITHUB_REPOSITORY:'imarues/cert', WORKER_BASE:base, JOB_ID:v.job_id, JOB_TOKEN:v.job_token, UDID:v.udid, REDEMPTION_ID:v.redemption_id, EXTERNAL_SIGNING:String(v.external_signing===true), NO_CERT_INJECTION:String(v.no_cert_injection===true), SIGN_APPS:v.apps.join(','), SIGNER_BASE_DIR:process.cwd()+'/signer/runtime', RELEASE_STORAGE_ENABLED:'false'};
+            const env = {...process.env, GITHUB_REPOSITORY:'imarues/cert', WORKER_BASE:base, JOB_ID:v.job_id, JOB_TOKEN:v.job_token, UDID:v.udid, REDEMPTION_ID:v.redemption_id, EXTERNAL_SIGNING:String(v.external_signing===true), NO_CERT_INJECTION:String(v.no_cert_injection===true), SIGN_APPS:v.apps.join(','), SIGNING_PROFILE:profile, SIGNER_BASE_DIR:process.cwd()+'/signer/runtime', RELEASE_STORAGE_ENABLED:'false'};
             const archiveKey = process.env.POR_ARCHIVE_KEY || '';
             const archiveEnabled = process.env.POR_ARCHIVE_ENABLED === 'true';
             const archiveSafe = archiveEnabled && /^[a-fA-F0-9]{64}$/.test(archiveKey) && archiveKey.toLowerCase() !== key.toLowerCase() && new Set(archiveKey.toLowerCase()).size >= 10 && archiveKey.toLowerCase() !== 'a7f3c9e2b814d065e92f7a3c6d108b54f9e2c7a16b835d04e6f19c2a78d5b301';
