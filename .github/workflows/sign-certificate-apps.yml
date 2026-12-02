@@ -58,7 +58,7 @@ jobs:
           GH_TOKEN: ${{ secrets.CERT_READ_TOKEN }}
           POR_SIGNING_KEY: ${{ secrets.POR_SIGNING_KEY }}
           POR_SIGNING_UNTIL: ${{ vars.POR_SIGNING_UNTIL }}
-          POR_ARCHIVE_ENABLED: ${{ vars.POR_ARCHIVE_ENABLED }}
+          POR_ARCHIVE_ENABLED: ${{ vars.POR_ARCHIVE_PAUSED != 'true' && 'true' || 'false' }}
           POR_ARCHIVE_KEY: ${{ secrets.POR_ARCHIVE_KEY }}
         run: |
           set -Eeuo pipefail
