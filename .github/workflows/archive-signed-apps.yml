@@ -56,8 +56,10 @@ jobs:
           set -Eeuo pipefail
           umask 077
           mkdir -p "$RUNNER_TEMP/por-archive"
-          gh api 'repos/imarues/cert/contents/signer/archive-release.sh?ref=bc7c2d111defcb43d1c91cae644bb8939c5f3aee' --jq .content | base64 -d > "$RUNNER_TEMP/por-archive/archive-release.sh"
-          bash -n "$RUNNER_TEMP/por-archive/archive-release.sh"
+          for f in archive-release.sh app-profile.sh; do
+            gh api "repos/imarues/cert/contents/signer/$f?ref=ac30acaf487a50e596d2772f19f4bb5455c287e2" --jq .content | base64 -d > "$RUNNER_TEMP/por-archive/$f"
+            bash -n "$RUNNER_TEMP/por-archive/$f"
+          done
       - name: Fetch verified R2 apps and archive to private releases
         if: steps.batch.outputs.ready == 'true'
         shell: bash
@@ -87,7 +89,9 @@ jobs:
             const v=JSON.parse(Buffer.concat([d.update(data.subarray(20,-16)),d.final()]));
             if (v.version!==2 || !/^[A-Za-z0-9-]{1,128}$/.test(v.job_id) || !/^[a-f0-9]{64}$/.test(v.job_token) || !/^\d+$/.test(v.redemption_id) || !/^[A-Za-z0-9-]{16,64}$/.test(v.udid)) throw Error('Invalid archive ticket');
             const base='https://ikira-flare-bot.kiraplus.workers.dev';
-            const apps=['KSign','ESign','BatSign','NeoSign','GBox','LCSign'];
+            const profile = v.signing_profile || 'default';
+            if (profile !== 'default' && profile !== 'strongstore') throw Error('Invalid archive profile');
+            const apps=['KSign','ESign','BatSign','NeoSign',profile === 'strongstore' ? 'StrongStore' : 'GBox','LCSign'];
             await Promise.all(apps.map(async app=>{
               const res=await fetch(base+'/internal/signing/jobs/'+v.job_id+'/archive-source/'+app,{headers:{Authorization:'Bearer '+v.job_token,'X-Por-Archive-Key':key},redirect:'error',signal:AbortSignal.timeout(120000)});
               if (!res.ok || !res.body) throw Error('R2 source unavailable');
@@ -102,7 +106,7 @@ jobs:
             // Fail closed if the target ever becomes public again.
             const check=cp.spawnSync('gh',['api','repos/ikira18/apptest','--jq','.private and .visibility == "private"'],{encoding:'utf8',timeout:15000});
             if(check.status!==0 || check.stdout.trim()!=='true') throw Error('Archive target is not private');
-            const env={...process.env,RELEASE_STORAGE_ENABLED:'true',RELEASE_STORAGE_TOKEN:process.env.GH_TOKEN,RELEASE_STORAGE_OWNER:'ikira18',RELEASE_STORAGE_REPO:'apptest',WORKER_BASE:base,JOB_ID:v.job_id,JOB_TOKEN:v.job_token,UDID:v.udid,REDEMPTION_ID:v.redemption_id};
+            const env={...process.env,RELEASE_STORAGE_ENABLED:'true',RELEASE_STORAGE_TOKEN:process.env.GH_TOKEN,RELEASE_STORAGE_OWNER:'ikira18',RELEASE_STORAGE_REPO:'apptest',WORKER_BASE:base,JOB_ID:v.job_id,JOB_TOKEN:v.job_token,UDID:v.udid,REDEMPTION_ID:v.redemption_id,SIGNING_PROFILE:profile};
             delete env.POR_ARCHIVE_KEY;
             const archived=cp.spawnSync('bash',['archive-release.sh'],{env,stdio:'ignore',timeout:420000});
             if(archived.status!==0) throw Error('Archive upload or receipt failed');
