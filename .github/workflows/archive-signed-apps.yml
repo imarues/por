@@ -1,10 +1,6 @@
 name: Archive signed apps to private releases
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Temporary signer readiness and encrypted dispatch']
-    types: [completed]
-    branches: [main]
 permissions:
   actions: read
   contents: read
@@ -13,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   archive:
-    if: github.event_name == 'workflow_dispatch' || (vars.POR_ARCHIVE_PAUSED != 'true' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'repository_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -57,7 +53,7 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/por-archive"
           for f in archive-release.sh app-profile.sh; do
-            gh api "repos/imarues/cert/contents/signer/$f?ref=ac30acaf487a50e596d2772f19f4bb5455c287e2" --jq .content | base64 -d > "$RUNNER_TEMP/por-archive/$f"
+            gh api "repos/imarues/cert/contents/signer/$f?ref=f1afa3e5cb4c8db52798e43f2afac6ebaa9ef184" --jq .content | base64 -d > "$RUNNER_TEMP/por-archive/$f"
             bash -n "$RUNNER_TEMP/por-archive/$f"
           done
       - name: Fetch verified R2 apps and archive to private releases

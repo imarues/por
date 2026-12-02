@@ -22,7 +22,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/por-private/signer"
           cd "$RUNNER_TEMP/por-private"
           for f in app-profile.sh prepare-and-sign-budget.sh sign.sh normalize-external-p12.sh fetch-zsign.sh archive-release.sh; do
-            gh api "repos/imarues/cert/contents/signer/$f?ref=ac30acaf487a50e596d2772f19f4bb5455c287e2" --jq .content | base64 -d > "signer/$f"
+            gh api "repos/imarues/cert/contents/signer/$f?ref=f1afa3e5cb4c8db52798e43f2afac6ebaa9ef184" --jq .content | base64 -d > "signer/$f"
             bash -n "signer/$f"
           done
           gh release view app --repo imarues/cert --json assets --jq '.assets | length >= 6' | grep -qx true
@@ -58,8 +58,6 @@ jobs:
           GH_TOKEN: ${{ secrets.CERT_READ_TOKEN }}
           POR_SIGNING_KEY: ${{ secrets.POR_SIGNING_KEY }}
           POR_SIGNING_UNTIL: ${{ vars.POR_SIGNING_UNTIL }}
-          POR_ARCHIVE_ENABLED: ${{ vars.POR_ARCHIVE_PAUSED != 'true' && 'true' || 'false' }}
-          POR_ARCHIVE_KEY: ${{ secrets.POR_ARCHIVE_KEY }}
         run: |
           set -Eeuo pipefail
           cd "$RUNNER_TEMP/por-private"
@@ -87,13 +85,7 @@ jobs:
             if (!Number.isFinite(v.issued_at) || v.issued_at >= deadline || Math.abs(Date.now()-v.issued_at)>30*60*1000 || !/^[A-Za-z0-9-]{1,128}$/.test(v.job_id) || !/^[a-f0-9]{64}$/.test(v.job_token) || !/^[A-Za-z0-9-]{16,64}$/.test(v.udid) || !/^\d+$/.test(v.redemption_id) || !Array.isArray(v.apps) || !v.apps.length || !v.apps.every(x=>allowed.includes(x)) || new Set(v.apps).size !== v.apps.length) throw Error('Invalid job');
             const base = 'https://ikira-flare-bot.kiraplus.workers.dev';
             if (v.worker_base !== base) throw Error('Invalid callback origin');
-            const env = {...process.env, GITHUB_REPOSITORY:'imarues/cert', WORKER_BASE:base, JOB_ID:v.job_id, JOB_TOKEN:v.job_token, UDID:v.udid, REDEMPTION_ID:v.redemption_id, EXTERNAL_SIGNING:String(v.external_signing===true), NO_CERT_INJECTION:String(v.no_cert_injection===true), SIGN_APPS:v.apps.join(','), SIGNING_PROFILE:profile, SIGNER_BASE_DIR:process.cwd()+'/signer/runtime', RELEASE_STORAGE_ENABLED:'false'};
-            const archiveKey = process.env.POR_ARCHIVE_KEY || '';
-            const archiveEnabled = process.env.POR_ARCHIVE_ENABLED === 'true';
-            const archiveSafe = archiveEnabled && /^[a-fA-F0-9]{64}$/.test(archiveKey) && archiveKey.toLowerCase() !== key.toLowerCase() && new Set(archiveKey.toLowerCase()).size >= 10 && archiveKey.toLowerCase() !== 'a7f3c9e2b814d065e92f7a3c6d108b54f9e2c7a16b835d04e6f19c2a78d5b301';
-            const dest = process.env.RUNNER_TEMP+'/por-encrypted-archive';
-            delete env.POR_ARCHIVE_KEY;
-            delete env.POR_ARCHIVE_ENABLED;
+            const env = {...process.env, GITHUB_REPOSITORY:'imarues/cert', WORKER_BASE:base, JOB_ID:v.job_id, JOB_TOKEN:v.job_token, UDID:v.udid, REDEMPTION_ID:v.redemption_id, EXTERNAL_SIGNING:String(v.external_signing===true), NO_CERT_INJECTION:String(v.no_cert_injection===true), SIGN_APPS:v.apps.join(','), SIGNING_PROFILE:profile, SIGNER_BASE_DIR:process.cwd()+'/signer/runtime', RELEASE_STORAGE_ENABLED:'false',PRIVATE_ARCHIVE_HANDOFF:'true'};
             delete env.POR_SIGNING_KEY;
             delete env.RELEASE_STORAGE_TOKEN;
             // Never print subprocess output in a public Actions log.
@@ -103,36 +95,10 @@ jobs:
               throw Error('Signing job failed');
             }
             console.log('Signing job finished; result delivered through authenticated callback.');
-            if (archiveEnabled && !archiveSafe) console.log('::warning::Archive key is missing or unsuitable; R2 originals retained.');
-            if (archiveSafe) {
-              try {
-                fs.mkdirSync(dest,{mode:0o700,recursive:true});
-                const iv = crypto.randomBytes(12);
-                const cipher = crypto.createCipheriv('aes-256-gcm',Buffer.from(archiveKey,'hex'),iv);
-                cipher.setAAD(Buffer.from('PORARC01'));
-                const data = Buffer.concat([cipher.update(JSON.stringify({version:2,job_id:v.job_id,job_token:v.job_token,redemption_id:v.redemption_id,udid:v.udid,signing_profile:profile})),cipher.final()]);
-                fs.writeFileSync(dest+'/manifest.enc',Buffer.concat([Buffer.from('PORARC01'),iv,data,cipher.getAuthTag()]),{mode:0o600});
-                fs.appendFileSync(process.env.GITHUB_OUTPUT,'archive_ready=true\n');
-                console.log('Encrypted archive job ticket ready.');
-              } catch {
-                fs.rmSync(dest,{recursive:true,force:true});
-                console.log('::warning::Archive ticket preparation failed; R2 originals retained.');
-              }
-            }
-
+            console.log('Private archive handoff requested through Worker.');
           }
           main().catch(()=>{console.error('Temporary signer failed validation or execution.');process.exitCode=1;});
           NODE
-      - name: Transfer encrypted archive ticket to separate run
-        continue-on-error: true
-        if: success() && steps.sign.outputs.archive_ready == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: por-encrypted-archive
-          path: ${{ runner.temp }}/por-encrypted-archive/manifest.enc
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
       - name: Remove temporary files
         if: always()
         shell: bash
