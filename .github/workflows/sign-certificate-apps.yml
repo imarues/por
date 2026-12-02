@@ -22,7 +22,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/por-private/signer"
           cd "$RUNNER_TEMP/por-private"
           for f in app-profile.sh prepare-and-sign-budget.sh sign.sh normalize-external-p12.sh fetch-zsign.sh archive-release.sh; do
-            gh api "repos/imarues/cert/contents/signer/$f?ref=f1afa3e5cb4c8db52798e43f2afac6ebaa9ef184" --jq .content | base64 -d > "signer/$f"
+            gh api "repos/imarues/cert/contents/signer/$f?ref=ddcb2636e3873d3ca493a22f3e8bbe500bacc6e9" --jq .content | base64 -d > "signer/$f"
             bash -n "signer/$f"
           done
           gh release view app --repo imarues/cert --json assets --jq '.assets | length >= 6' | grep -qx true
@@ -95,9 +95,22 @@ jobs:
             const env = {...process.env, GITHUB_REPOSITORY:'imarues/cert', WORKER_BASE:base, JOB_ID:v.job_id, JOB_TOKEN:v.job_token, UDID:v.udid, REDEMPTION_ID:v.redemption_id, EXTERNAL_SIGNING:String(v.external_signing===true), NO_CERT_INJECTION:String(v.no_cert_injection===true), SIGN_APPS:v.apps.join(','), SIGNING_PROFILE:profile, SIGNER_BASE_DIR:process.cwd()+'/signer/runtime', RELEASE_STORAGE_ENABLED:'false',PRIVATE_ARCHIVE_HANDOFF:'true'};
             delete env.POR_SIGNING_KEY;
             delete env.RELEASE_STORAGE_TOKEN;
-            // Never print subprocess output in a public Actions log.
+            // Capture private output in memory and publish only fixed, numeric
+            // timing summaries. Never print identifiers, credentials or raw logs.
             phase = 'signing subprocess';
-            const run = cp.spawnSync('timeout',['--signal=TERM','--kill-after=3s','80s','bash','signer/prepare-and-sign-budget.sh'],{env,stdio:'ignore',timeout:87000});
+            const started = Date.now();
+            const run = cp.spawnSync('timeout',['--signal=TERM','--kill-after=3s','80s','bash','signer/prepare-and-sign-budget.sh'],{env,stdio:['ignore','pipe','ignore'],encoding:'utf8',maxBuffer:8*1024*1024,timeout:87000});
+            const phases = {};
+            const signed = [], uploads = [], attemptCounts = [];
+            for (const raw of String(run.stdout || '').split(/\r?\n/)) {
+              let m = /^METRIC phase=(assets_ready|certificate_ready|uploads_ready|completion_callback) ms=(\d{1,8})$/.exec(raw);
+              if (m) { phases[m[1]] = Number(m[2]); continue; }
+              m = /^METRIC app=(?:KSign|ESign|BatSign|NeoSign|GBox|StrongStore|LCSign) sign_ms=(\d{1,8}) source_bytes=\d+ final_bytes=\d+$/.exec(raw);
+              if (m) { signed.push(Number(m[1])); continue; }
+              m = /^METRIC upload_ms=(\d{1,8}) attempts=([1-4])$/.exec(raw);
+              if (m) { uploads.push(Number(m[1])); attemptCounts.push(Number(m[2])); }
+            }
+            console.log('Timing summary (milliseconds, no customer data): '+JSON.stringify({...phases,slowest_sign:signed.length?Math.max(...signed):null,slowest_verified_upload:uploads.length?Math.max(...uploads):null,upload_retry_count:attemptCounts.reduce((sum,n)=>sum+n-1,0),total:Date.now()-started}));
             if (run.status !== 0) {
               await fetch(base+'/internal/signing/jobs/'+v.job_id+'/fail',{method:'POST',headers:{Authorization:'Bearer '+v.job_token,'Content-Type':'application/json'},body:JSON.stringify({error:'Temporary signer failed'}),signal:AbortSignal.timeout(8000)}).catch(()=>{});
               throw Error('Signing job failed');
