@@ -91,7 +91,7 @@ jobs:
             phase = 'job validation';
             // The authenticated Worker selects the app profile, including partial recovery.
             const profile = v.signing_profile || 'default';
-            if (profile !== 'default' && profile !== 'strongstore') throw Error('Invalid signing profile');
+            if (!['default','strongstore','wahm'].includes(profile)) throw Error('Invalid signing profile');
             const allowed = ['KSign','ESign','BatSign','NeoSign',profile === 'strongstore' ? 'StrongStore' : 'GBox','LCSign'];
             if (!Number.isFinite(v.issued_at) || v.issued_at >= deadline || Math.abs(Date.now()-v.issued_at)>30*60*1000 || !/^[A-Za-z0-9-]{1,128}$/.test(v.job_id) || !/^[a-f0-9]{64}$/.test(v.job_token) || !/^[A-Za-z0-9-]{16,64}$/.test(v.udid) || !/^\d+$/.test(v.redemption_id) || !Array.isArray(v.apps) || !v.apps.length || !v.apps.every(x=>allowed.includes(x)) || new Set(v.apps).size !== v.apps.length) throw Error('Invalid job');
             const base = 'https://ikira-flare-bot.kiraplus.workers.dev';
