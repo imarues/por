@@ -1,0 +1,28 @@
+name: Kira isolated signing
+on:
+  repository_dispatch:
+    types: [kira-buy-sign-v1]
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: vars.KIRA_BUY_SIGNING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout private signing implementation
+        uses: actions/checkout@v4
+        with:
+          repository: imarues/buy
+          ref: main
+          token: ${{ secrets.BUY_READ_TOKEN }}
+          persist-credentials: false
+      - name: Run encrypted signing
+        env:
+          GH_TOKEN: ${{ secrets.BUY_READ_TOKEN }}
+          KIRA_BUY_SIGNING_KEY: ${{ secrets.KIRA_BUY_SIGNING_KEY }}
+          KIRA_BUY_WORKER_ORIGIN: ${{ secrets.KIRA_BUY_WORKER_ORIGIN }}
+        run: node signer/run-encrypted.mjs
+      - name: Remove temporary signing inputs
+        if: always()
+        run: rm -rf -- signer/runtime "$RUNNER_TEMP/zsign-extract" "$RUNNER_TEMP/zsign.tar.gz"
