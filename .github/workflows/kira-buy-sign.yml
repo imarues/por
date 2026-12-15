@@ -20,7 +20,7 @@ jobs:
       - name: Run encrypted signing
         env:
           GH_TOKEN: ${{ secrets.BUY_READ_TOKEN }}
-          KIRA_BUY_SIGNING_KEY: ${{ secrets.KIRA_BUY_SIGNING_KEY }}
+          KIRA_BUY_SIGNING_KEY: ${{ secrets.SIGN_KEY }}
           KIRA_BUY_WORKER_ORIGIN: ${{ secrets.KIRA_BUY_WORKER_ORIGIN }}
         run: node signer/run-encrypted.mjs
       - name: Remove temporary signing inputs
