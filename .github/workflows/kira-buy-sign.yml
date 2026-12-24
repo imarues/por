@@ -8,7 +8,7 @@ jobs:
   sign:
     if: vars.KIRA_BUY_SIGNING_ENABLED != 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
       - name: Checkout private signing implementation
         uses: actions/checkout@v4
