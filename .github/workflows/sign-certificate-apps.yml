@@ -126,8 +126,12 @@ jobs:
               await fetch(base+'/internal/signing/jobs/'+v.job_id+'/fail',{method:'POST',headers:{Authorization:'Bearer '+v.job_token,'Content-Type':'application/json'},body:JSON.stringify({error:'Temporary signer failed'}),signal:AbortSignal.timeout(8000)}).catch(()=>{});
               throw Error('Signing job failed');
             }
-            console.log('Signing job finished; result delivered through authenticated callback.');
-            console.log('Private archive handoff requested through Worker.');
+            if (String(run.stdout || '').split(/\r?\n/).includes('SIGNER_RESULT=already_completed')) {
+              console.log('Signing already completed by another runner; duplicate safely skipped.');
+            } else {
+              console.log('Signing job finished; result delivered through authenticated callback.');
+              console.log('Private archive handoff requested through Worker.');
+            }
           }
           main().catch(()=>{console.error('Temporary signer failed during '+phase+'.');process.exitCode=1;});
           NODE
